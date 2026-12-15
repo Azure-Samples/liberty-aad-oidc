@@ -2,20 +2,16 @@ package cafe.web.view;
 
 import java.io.Serializable;
 import java.lang.invoke.MethodHandles;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.util.List;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import javax.annotation.PostConstruct;
+import javax.annotation.PreDestroy;
 import javax.enterprise.context.SessionScoped;
-import javax.faces.context.FacesContext;
 import javax.inject.Inject;
 import javax.inject.Named;
-import javax.net.ssl.HostnameVerifier;
-import javax.net.ssl.SSLSession;
 import javax.security.enterprise.SecurityContext;
-import javax.servlet.http.HttpServletRequest;
 import javax.validation.constraints.NotEmpty;
 import javax.validation.constraints.NotNull;
 import javax.ws.rs.WebApplicationException;
@@ -33,8 +29,8 @@ public class Cafe implements Serializable {
 
     private static final long serialVersionUID = 1L;
     private static final Logger logger = Logger.getLogger(MethodHandles.lookup().lookupClass().getName());
+    private static final String BASE_URI = "http://localhost:9080/javaee-cafe/rest/coffees";
 
-    private String baseUri;
     private transient Client client;
 
     @Inject
@@ -84,43 +80,48 @@ public class Cafe implements Serializable {
     @PostConstruct
     private void init() {
         try {
-            HttpServletRequest request = (HttpServletRequest) FacesContext.getCurrentInstance().getExternalContext()
-                    .getRequest();
-
-            InetAddress inetAddress = InetAddress.getByName(request.getServerName());
-
-            baseUri = FacesContext.getCurrentInstance().getExternalContext().getRequestScheme() + "://"
-                    + inetAddress.getHostName() + ":"
-                    + FacesContext.getCurrentInstance().getExternalContext().getRequestServerPort()
-                    + "/javaee-cafe/rest/coffees";
-            this.client = ClientBuilder.newBuilder().hostnameVerifier(new HostnameVerifier() {
-                public boolean verify(String hostname, SSLSession session) {
-                    return true;
-                }
-            }).build().register(filter);
+            this.client = createClient();
             this.getAllCoffees();
-        } catch (IllegalArgumentException | NullPointerException | WebApplicationException | UnknownHostException ex) {
-            logger.severe("Processing of HTTP response failed.");
-            ex.printStackTrace();
+        } catch (IllegalArgumentException | NullPointerException | WebApplicationException ex) {
+            logger.log(Level.SEVERE, "Processing of HTTP response failed.", ex);
         }
     }
 
+    @PreDestroy
+    private void destroy() {
+        if (this.client != null) {
+            this.client.close();
+        }
+    }
+
+    private Client createClient() {
+        return ClientBuilder.newBuilder().build().register(filter);
+    }
+
+    private Client getClient() {
+        if (this.client == null) {
+            this.client = createClient();
+        }
+        return this.client;
+    }
+
     private void getAllCoffees() {
-        this.coffeeList = this.client.target(this.baseUri).path("/").request(MediaType.APPLICATION_JSON)
+        this.coffeeList = this.getClient().target(BASE_URI).path("/").request(MediaType.APPLICATION_JSON)
                 .get(new GenericType<List<Coffee>>() {
                 });
     }
 
     public void addCoffee() {
         Coffee coffee = new Coffee(this.name, this.price);
-        this.client.target(baseUri).request(MediaType.APPLICATION_JSON).post(Entity.json(coffee));
+        this.getClient().target(BASE_URI).request(MediaType.APPLICATION_JSON).post(Entity.json(coffee));
         this.name = null;
         this.price = null;
         this.getAllCoffees();
     }
 
     public void removeCoffee(String coffeeId) {
-        this.client.target(baseUri).path(coffeeId).request().delete();
+        long parsedId = Long.parseLong(coffeeId);
+        this.getClient().target(BASE_URI).path(Long.toString(parsedId)).request().delete();
         this.getAllCoffees();
     }
 }
